@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import 连接, 预置目录
-from app.modules import 进程信号收尸
+from app.modules import 进程信号收尸, 组信号广播
 from app.seed import 现在
 
 api = APIRouter()
@@ -13,9 +13,13 @@ def 行(r):
     return dict(r) if r is not None else None
 
 
+def _广播失败(e: 组信号广播.广播异常):
+    raise HTTPException(409, detail={"错误码": e.码, "消息": e.消息, "细节": e.细节}) from e
+
+
 @api.get("/健康")
 def 健康():
-    return {"ok": True, "服务": "收尸湾"}
+    return {"ok": True, "服务": "收尸湾", "组广播空桩": 组信号广播.名, "启用": 组信号广播.启用}
 
 
 @api.get("/总览")
@@ -211,5 +215,202 @@ def 演示收割():
         return 进程信号收尸.收割僵尸(c, zpid)
     except 进程信号收尸.收尸异常 as e:
         raise HTTPException(409, str(e)) from e
+    finally:
+        c.close()
+
+
+# ———————————————— 组信号广播 ————————————————
+
+
+class 入组入(BaseModel):
+    进程号: str
+    组号: str
+
+
+@api.post("/组广播/入组")
+def 组入组(body: 入组入):
+    c = 连接()
+    try:
+        return 组信号广播.入组(c, body.进程号, body.组号)
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+class 退组入(BaseModel):
+    进程号: str
+
+
+@api.post("/组广播/退组")
+def 组退组(body: 退组入):
+    c = 连接()
+    try:
+        return 组信号广播.退组(c, body.进程号)
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+class 广播入(BaseModel):
+    组号: str
+    信号名: str = "SIGTERM"
+    证据形态: str = 组信号广播.回执链
+
+
+@api.post("/fanout/broadcast")
+def 组广播(body: 广播入):
+    c = 连接()
+    try:
+        return 组信号广播.广播(c, body.组号, body.信号名, body.证据形态)
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+@api.get("/fanout/check/{group}")
+def 组校核(group: str):
+    c = 连接()
+    try:
+        return 组信号广播.校核(c, group)
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+class 消费入(BaseModel):
+    组号: str
+    广播令: str
+    成员进程号: str
+
+
+@api.post("/fanout/consume")
+def 组消费(body: 消费入):
+    c = 连接()
+    try:
+        return 组信号广播.消费(c, body.组号, body.广播令, body.成员进程号)
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+@api.get("/fanout/waves")
+def 组波次():
+    c = 连接()
+    try:
+        return {
+            "状态表": 组信号广播.状态表(c),
+            "验算表": 组信号广播.验算表(c),
+            "波次": [行(r) for r in c.execute("SELECT * FROM gsig_波次 ORDER BY 编号").fetchall()],
+            "消费": [行(r) for r in c.execute("SELECT * FROM gsig_消费 ORDER BY 消费号").fetchall()],
+            "锁": [行(r) for r in c.execute("SELECT * FROM 组广播锁 ORDER BY 组号").fetchall()],
+        }
+    finally:
+        c.close()
+
+
+class 崩报入(BaseModel):
+    组号: str = "ops"
+    信号名: str = "SIGTERM"
+    证据形态: str = 组信号广播.回执链
+    崩溃点: str = "写证据中"
+
+
+@api.post("/fanout/_crash")
+def 组崩溃演示(body: 崩报入):
+    """半截杀：直接抛 BaseException 模拟进程死亡，DB 停在「提交中」；复跑启动恢复。"""
+    c = 连接()
+    try:
+        组信号广播.广播(c, body.组号, body.信号名, body.证据形态, 崩溃点=body.崩溃点)
+        raise HTTPException(500, "未按预期崩溃")
+    except 组信号广播.模拟崩溃 as e:
+        c.close()
+        c2 = 连接()
+        try:
+            恢复 = 组信号广播.恢复(c2)
+            return {"ok": True, "崩溃": str(e), "恢复": 恢复, "校核": 组信号广播.校核(c2, body.组号)}
+        finally:
+            c2.close()
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+
+
+class 建组入(BaseModel):
+    组号: str = "ops"
+
+
+@api.post("/fanout/demo/three_member")
+def 演示三人组(body: 建组入 | None = None):
+    c = 连接()
+    try:
+        return 组信号广播.演示建三人组(c, (body.组号 if body else "ops") or "ops")
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+class 中途退组入(BaseModel):
+    组号: str = "ops"
+    信号名: str = "SIGTERM"
+    证据形态: str = 组信号广播.回执链
+    被踢成员: str = "pB"
+
+
+@api.post("/fanout/demo/leave_midway")
+def 演示中途退组(body: 中途退组入 | None = None):
+    """pB 在广播提交窗内退组必失败闭；提交后离组，仍留着本波回执，但不准再吃。"""
+    body = body or 中途退组入()
+    c = 连接()
+    try:
+        组信号广播.演示建三人组(c, body.组号)
+        结果 = {"踢出": None, "广播": None, "pB消费": None, "校核": None}
+        被踢 = body.被踢成员
+
+        def 窗口钩子():
+            try:
+                组信号广播.退组(c, 被踢)
+                结果["踢出"] = {"ok": True, "说明": "未按预期失败闭"}
+            except 组信号广播.广播异常 as e:
+                if c.in_transaction:
+                    c.rollback()
+                结果["踢出"] = {"ok": False, "错误码": e.码, "消息": e.消息}
+
+        结果["广播"] = 组信号广播.广播(
+            c, body.组号, body.信号名, body.证据形态, 窗口钩子=窗口钩子
+        )
+        # 提交窗已闭：此时才真正把 pB 移出组（本波证据仍在，但他已无权消费）
+        结果["离组"] = 组信号广播.退组(c, 被踢)
+        令 = 结果["广播"]["广播令"] if 结果["广播"] else None
+        try:
+            结果["pB消费"] = 组信号广播.消费(c, body.组号, 令, 被踢)
+        except 组信号广播.广播异常 as e:
+            结果["pB消费"] = {"ok": False, "错误码": e.码, "消息": e.消息}
+        结果["校核"] = 组信号广播.校核(c, body.组号)
+        return 结果
+    except 组信号广播.广播异常 as e:
+        _广播失败(e)
+    finally:
+        c.close()
+
+
+class 清空入(BaseModel):
+    组号: str = "ops"
+
+
+@api.post("/fanout/demo/reset")
+def 演示清空(body: 清空入 | None = None):
+    c = 连接()
+    try:
+        return 组信号广播.演示清空(c)
     finally:
         c.close()

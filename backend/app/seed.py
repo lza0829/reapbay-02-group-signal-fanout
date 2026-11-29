@@ -1,11 +1,10 @@
 from datetime import datetime, timezone
 
 from app.db import 连接
-from app.modules import 进程信号收尸
+from app.modules import 进程信号收尸, 组信号广播
 
 STUBS = [
     "信号掩码继承",
-    "组信号广播",
     "停止态续投",
     "等待半截收割",
     "僵尸挂账",
@@ -62,15 +61,32 @@ CREATE TABLE IF NOT EXISTS 空桩 (
 );
 """
 
+# 旧库补列：CREATE TABLE IF NOT EXISTS 不会给既有表加列，逐条 ALTER 幂等补齐
+补列 = {
+    "进程树": [("组号", "TEXT NOT NULL DEFAULT ''")],
+}
+
 
 def 现在() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _补列(c) -> None:
+    for 表, 列们 in 补列.items():
+        现有 = {r["name"] for r in c.execute(f"PRAGMA table_info({表})").fetchall()}
+        for 列, 定义 in 列们:
+            if 列 not in 现有:
+                c.execute(f"ALTER TABLE {表} ADD COLUMN {列} {定义}")
+
+
 def 初始化库() -> None:
     c = 连接()
     c.executescript(建表)
+    _补列(c)
     进程信号收尸.初始化(c)
+    组信号广播.初始化(c)
+    组信号广播.恢复(c)
+    c.execute("DELETE FROM 空桩 WHERE 名=?", (组信号广播.名,))
     for 名 in STUBS:
         c.execute("INSERT OR IGNORE INTO 空桩(名,状态) VALUES(?, '空桩')", (名,))
     c.commit()

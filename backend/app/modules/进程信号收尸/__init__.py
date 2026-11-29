@@ -65,7 +65,9 @@ class 收尸异常(Exception):
     pass
 
 
-def 登记进程(c: sqlite3.Connection, 进程号: str, 名: str, 父进程号: str = "1") -> dict:
+def 登记进程(
+    c: sqlite3.Connection, 进程号: str, 名: str, 父进程号: str = "1", 组号: str = ""
+) -> dict:
     ts = 现在()
     if 进程号 == "1":
         raise 收尸异常("哨兵进程号保留")
@@ -79,10 +81,10 @@ def 登记进程(c: sqlite3.Connection, 进程号: str, 名: str, 父进程号: 
         raise 收尸异常(f"进程号 {进程号} 已在树")
     with 事务(c):
         c.execute(
-            "INSERT INTO 进程树(进程号,父进程号,名,态,信号掩码,入树时,更新时) VALUES(?,?,?,'运行','',?,?)",
-            (进程号, 父进程号, 名, ts, ts),
+            "INSERT INTO 进程树(进程号,父进程号,名,态,信号掩码,组号,入树时,更新时) VALUES(?,?,?,'运行','',?,?,?)",
+            (进程号, 父进程号, 名, 组号 or "", ts, ts),
         )
-    return {"ok": True, "进程号": 进程号, "父进程号": 父进程号}
+    return {"ok": True, "进程号": 进程号, "父进程号": 父进程号, "组号": 组号 or ""}
 
 
 def 投递信号(c: sqlite3.Connection, 目标进程号: str, 信号名: str) -> dict:

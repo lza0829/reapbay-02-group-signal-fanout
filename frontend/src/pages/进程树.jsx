@@ -38,6 +38,7 @@ export default function 进程树() {
             className: (r) => (r.态 === "僵尸" ? "僵" : r.态 === "已收" ? "收" : "跑"),
           },
           { key: "信号掩码", title: "信号掩码", render: (r) => r.信号掩码 || "∅" },
+          { key: "组号", title: "组号", render: (r) => r.组号 || "—" },
           { key: "入树时", title: "入树时" },
           { key: "更新时", title: "更新时" },
         ]}
